@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Patient Dashboard with Full History View</title>
+<style>
+body { font-family: Arial, sans-serif; background: #f3f4f6; margin: 0; padding: 20px; }
+h1 { text-align: center; font-size: 2rem; margin-bottom: 10px; }
+#averages { text-align: center; margin-bottom: 20px; font-size: 1.1rem; }
+form { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; margin-bottom: 20px; }
+form input, form select, form button { padding: 10px; border-radius: 6px; border: 1px solid #ccc; font-size: 1rem; }
+#cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px; }
+.card { background: white; border-radius: 12px; padding: 20px; box-shadow: 0 4px 6px rgba(0,0,0,0.1); position: relative; }
+.card-header { display: flex; justify-content: flex-end; gap: 10px; margin-bottom: 10px; }
+.card h2 { margin: 0 0 10px; font-size: 1.2rem; font-weight: bold; }
+.card p { margin: 4px 0; font-size: 1rem; }
+.bold { font-weight: bold; }
+.timestamp { font-size: 0.8rem; color: #555; margin-top: 10px; }
+.green { color: green; font-weight: bold; }
+.red { color: red; font-weight: bold; }
+.remove-btn, .history-btn {
+    padding: 5px 10px; border: none; border-radius: 6px; cursor: pointer; font-size: 0.8rem;
+}
+.remove-btn { background: #ff4d4f; color: white; }
+.remove-btn:hover { background: #d9363e; }
+.history-btn { background: #1890ff; color: white; }
+.history-btn:hover { background: #096dd9; }
+
+/* Modal styling */
+.modal { display: none; position: fixed; z-index: 1000; left: 0; top: 0; width: 100%; height: 100%; overflow: auto; background-color: rgba(0,0,0,0.7); }
+.modal-content { background: white; margin: 5% auto; padding: 20px; border-radius: 12px; width: 90%; max-width: 800px; position: relative; }
+.close { position: absolute; top: 10px; right: 15px; color: #aaa; font-size: 28px; font-weight: bold; cursor: pointer; }
+.close:hover { color: black; }
+</style>
+</head>
+<body>
+
+<h1>Patient Dashboard</h1>
+<div id="averages">Average BPM: - | Average SpO₂: -</div>
+
+<form id="patientForm">
+    <input type="text" id="name" placeholder="Name" required>
+    <input type="number" id="age" placeholder="Age" required>
+    <select id="sex" required>
+        <option value="">Sex</option>
+        <option value="Male">Male</option>
+        <option value="Female">Female</option>
+        <option value="Other">Other</option>
+    </select>
+    <button type="submit">Add / Update Patient</button>
+</form>
+
+<div id="cards"></div>
+
+<!-- Modal -->
+<div id="historyModal" class="modal">
+    <div class="modal-content">
+        <span class="close">&times;</span>
+        <h2 id="modalTitle">Patient History</h2>
+        <canvas id="modalChart" height="200"></canvas>
+    </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script>
+let patients = [];
+
+// Add or update patient
+function addOrUpdatePatient(name, age, sex) {
+    const key = name + "_" + age + "_" + sex;
+    const bpm = Math.floor(Math.random() * 60) + 60;
+    const spo2 = Math.floor(Math.random() * 5) + 95;
+    const timestamp = new Date();
+
+    let patient = patients.find(p => p.key === key);
+    if(patient) {
+        patient.bpmHistory.push(bpm);
+        patient.spo2History.push(spo2);
+        patient.timestampHistory.push(timestamp.toLocaleString());
+        patient.bpm = bpm;
+        patient.spo2 = spo2;
+        patient.mlResult = bpm<60||bpm>100||spo2<96?"Check":"Normal";
+        patient.timestamp = timestamp.toISOString();
+    } else {
+        patients.push({
+            key, name, age, sex, bpm, spo2,
+            bpmHistory: [bpm],
+            spo2History: [spo2],
+            timestampHistory: [timestamp.toLocaleString()],
+            mlResult: bpm<60||bpm>100||spo2<96?"Check":"Normal",
+            timestamp: timestamp.toISOString()
+        });
+    }
+}
+
+// Update averages
+function updateAverages() {
+    if(patients.length === 0){
+        document.getElementById("averages").textContent = "Average BPM: - | Average SpO₂: -";
+        return;
+    }
+    const avgBPM = Math.round(patients.reduce((sum,p)=>sum+p.bpm,0)/patients.length);
+    const avgSpO2 = Math.round(patients.reduce((sum,p)=>sum+p.spo2,0)/patients.length);
+    document.getElementById("averages").textContent = `Average BPM: ${avgBPM} | Average SpO₂: ${avgSpO2}`;
+}
+
+// Display patients
+function displayPatients() {
+    const cardsDiv = document.getElementById("cards");
+    cardsDiv.innerHTML = "";
+    patients.forEach((p, index) => {
+        const card = document.createElement("div");
+        card.className = "card";
+
+        const bpmClass = (p.bpm>=60 && p.bpm<=100) ? "green" : "red";
+        const spo2Class = (p.spo2>=96) ? "green" : "red";
+        const mlClass = (p.mlResult==="Normal") ? "green" : "red";
+
+        card.innerHTML = `
+            <div class="card-header">
+                <button class="history-btn" data-index="${index}">View History</button>
+                <button class="remove-btn" data-index="${index}">Remove</button>
+            </div>
+            <h2>${p.name} (${p.sex}, ${p.age} yrs)</h2>
+            <p>BPM: <span class="${bpmClass}">${p.bpm}</span></p>
+            <p>SpO₂: <span class="${spo2Class}">${p.spo2}%</span></p>
+            <p>ML Result: <span class="${mlClass}">${p.mlResult}</span></p>
+            <p class="timestamp">${new Date(p.timestamp).toLocaleString()}</p>
+        `;
+        cardsDiv.appendChild(card);
+
+        // Remove patient
+        card.querySelector('.remove-btn').addEventListener('click', function(){
+            const idx = this.getAttribute('data-index');
+            patients.splice(idx,1);
+            displayPatients();
+            updateAverages();
+        });
+
+        // Show history modal
+        card.querySelector('.history-btn').addEventListener('click', function(){
+            const idx = this.getAttribute('data-index');
+            openHistoryModal(patients[idx]);
+        });
+    });
+
+    updateAverages();
+}
+
+// Modal logic
+const modal = document.getElementById("historyModal");
+const modalTitle = document.getElementById("modalTitle");
+const modalChartCtx = document.getElementById("modalChart").getContext('2d');
+let modalChart;
+
+function openHistoryModal(patient) {
+    modal.style.display = "block";
+    modalTitle.textContent = `${patient.name} (${patient.sex}, ${patient.age} yrs) History`;
+
+    if(modalChart) modalChart.destroy(); // destroy previous chart
+
+    modalChart = new Chart(modalChartCtx, {
+        type: 'line',
+        data: {
+            labels: patient.timestampHistory,
+            datasets: [
+                { label: 'BPM', data: patient.bpmHistory, borderColor: 'blue', fill: false },
+                { label: 'SpO₂', data: patient.spo2History, borderColor: 'green', fill: false }
+            ]
+        },
+        options: { responsive: true, plugins: { legend: { position: 'top' } }, scales: { y: { min: 50, max: 105 } } }
+    });
+}
+
+// Close modal
+document.querySelector(".close").addEventListener("click", () => modal.style.display = "none");
+window.addEventListener("click", e => { if(e.target === modal) modal.style.display = "none"; });
+
+// Form submit
+document.getElementById("patientForm").addEventListener("submit", function(e){
+    e.preventDefault();
+    const name = document.getElementById("name").value;
+    const age = document.getElementById("age").value;
+    const sex = document.getElementById("sex").value;
+    if(name && age && sex){
+        addOrUpdatePatient(name, age, sex);
+        displayPatients();
+        document.getElementById("name").value = "";
+        document.getElementById("age").value = "";
+        document.getElementById("sex").value = "";
+    }
+});
+</script>
+
+</body>
+</html>
